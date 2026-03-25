@@ -1,0 +1,28 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "content": "En analysant l'image du diplôme, voici la structure du fichier Excel pour un système de gestion de diplômes, avec les noms de colonnes/champs visibles et leur ordre :\n\n1. Numéro de diplôme (N°25550123)\n2. Nom du diplômé (Frankone Ojonge Yolandu Christelle)\n3. Date de naissance (17 juillet 1994)\n4. Date d'obtention du diplôme (26 juillet 2023)\n5. Mention (Mention : Honours)\n6. Grade (Grade : Master)\n7. Domaine d'études (Minesup)\n8. Spécialisation (CAM-UPG/FASSA)\n9. Université (University of Dschang)\n10. Faculté (Faculty of Mines and Earth Sciences)\n11. Numéro d'enregistrement (Registration N° : CNTD-1-8/AS/1160)\n12. Date de validation (Date of Validation : 26 July 2023)\n13. Signature du recteur (Signature du recteur)\n14. Signature du doyen (Signature du doyen)\n15. Numéro de séquence (N°25550123 - duplicata)\n16. Code QR (QR Code - pour vérification numérique)\n17. Mention spéciale (Mention spéciale : \"This is to certify that the above named has been awarded the degree of Master of Science in Minesup with specialization in CAM-UPG/FASSA by the University of Dschang on the recommendation of the Faculty of Mines and Earth Sciences\")\n\nCette structure capture toutes les informations clés du diplôme pour une gestion efficace dans un système informatisé.",
+        "role": "assistant"
+      }
+    }
+  ],
+  "created": 1772465447,
+  "id": "2026030223302649d55d109ea94d69",
+  "model": "glm-4.6v",
+  "object": "chat.completion",
+  "request_id": "2026030223302649d55d109ea94d69",
+  "usage": {
+    "completion_tokens": 358,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 1186,
+    "prompt_tokens_details": {
+      "cached_tokens": 7
+    },
+    "total_tokens": 1544
+  }
+}

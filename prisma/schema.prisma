@@ -1,0 +1,462 @@
+// DiplomaSecure Pro Enterprise - Prisma Schema
+// Plateforme souveraine de certification académique multi-établissements
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ================================
+// ENUMS
+// ================================
+
+enum TenantType {
+  MAIN        // Ministère
+  UNIVERSITY  // Université
+  FACULTY     // Faculté
+  DEPARTMENT  // Département
+  INSTITUTION // Institution
+}
+
+enum TenantStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum LegalStatus {
+  PUBLIC
+  PRIVATE_IPES
+}
+
+enum UserRole {
+  SUPER_ADMIN       // Administrateur système
+  SYSTEM_OWNER      // Propriétaire système
+  RECTOR            // Recteur (niveau université)
+  DIRECTOR          // Directeur (niveau faculté)
+  INSTITUTION_ADMIN // Admin d'institution
+  USER_MANAGER      // Gestionnaire utilisateurs
+  OFFICIAL_SIGNATORY // Signataire officiel
+  VIEWER            // Lecteur seul
+}
+
+enum DiplomaStatus {
+  DRAFT     // Brouillon
+  PENDING   // En attente
+  SIGNED    // Signé
+  PUBLISHED // Publié
+  REVOKED   // Révoqué
+}
+
+// ================================
+// MODELS
+// ================================
+
+// Modèle Tenant (Architecture Multi-Tenant avec hiérarchie)
+model Tenant {
+  id                 String        @id @default(cuid())
+  parentId           String?
+  name               String
+  slug               String        @unique
+  type               TenantType
+  description        String?
+  logoUrl            String?
+  contactEmail       String
+  contactPhone       String?
+  legalStatus        LegalStatus
+  registrationNumber String?
+  address            String?
+  city               String?
+  country            String        @default("Cameroun")
+
+  // Configuration de sécurité
+  securityConfig     Json?
+
+  // Quotas et limites
+  maxUsers           Int           @default(100)
+  maxDiplomas        Int           @default(5000)
+  storageQuotaMb     Int           @default(5000)
+
+  // Statut
+  status             TenantStatus  @default(ACTIVE)
+  isActive           Boolean       @default(true)
+
+  // Audit
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  // Relations
+  parent             Tenant?       @relation("TenantHierarchy", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children           Tenant[]      @relation("TenantHierarchy")
+  users              User[]
+  diplomas           Diploma[]
+  auditLogs          AuditLog[]
+  diplomaTemplates   DiplomaTemplate[]
+  erpConnections     ERPConnection[]
+  academicYears      AcademicYear[]
+  classLevels        ClassLevel[]
+  archivedYears      ArchivedYear[]
+
+  @@index([slug])
+  @@index([parentId])
+  @@index([isActive])
+  @@index([status])
+}
+
+// Modèle User (Utilisateur avec RBAC)
+model User {
+  id            String     @id @default(cuid())
+  tenantId      String
+  email         String     @unique
+  passwordHash  String
+  name          String
+  firstName     String?
+  lastName      String?
+  role          UserRole
+  phone         String?
+  avatar        String?
+  isActive      Boolean    @default(true)
+  lastLoginAt   DateTime?
+  loginCount    Int        @default(0)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Relations
+  tenant        Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  auditLogs     AuditLog[]
+  signedDiplomas Diploma[] @relation("DiplomaSealer")
+  signatories   Signatory[]  // Un utilisateur peut avoir plusieurs profils de signataire
+
+  @@index([email])
+  @@index([tenantId])
+  @@index([role])
+}
+
+// Modèle Signatory (Profil de signature pour les utilisateurs signataires)
+// Un signataire est une personne morale, un utilisateur à part entière du système
+// Il peut signer autant de fois qu'il est désigné lors de l'importation Excel ou de la création d'un diplôme
+// Un même utilisateur peut avoir plusieurs profils de signataire (différents contextes/titres)
+model Signatory {
+  id               String    @id @default(cuid())
+  userId           String?   // Lien avec un utilisateur - permet plusieurs profils par utilisateur
+  title            String    // Titre par défaut: Ex: "Recteur", "Directeur", "Doyen"
+  signatureImage   String?   // Base64 de la signature manuscrite
+  stampImage       String?   // Base64 du sceau/cachet
+  sealImage        String?   // Base64 du sceau officiel
+  position         String?   // Position sur le diplôme (top-left, bottom-right, etc.)
+  order            Int       @default(1)
+  isActive         Boolean   @default(true)
+  canSignBatch     Boolean   @default(true)  // Peut signer en lot
+  requirePassword  Boolean   @default(false) // Nécessite un mot de passe pour signer
+  signedCount      Int       @default(0)     // Nombre de diplômes signés
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user             User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  signatures       DiplomaSignature[]
+
+  @@index([userId])
+  @@index([isActive])
+}
+
+// Modèle DiplomaTemplate (Modèles de diplômes)
+model DiplomaTemplate {
+  id           String   @id @default(cuid())
+  tenantId     String
+  name         String
+  code         String?  // Code unique du template
+  type         String   @default("MODERNE") // RENAISSANCE, MODERNE, PRESTIGE
+  templateData Json?    // Configuration du layout
+  previewImage String?
+  isActive     Boolean  @default(true)
+  isDefault    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+// Modèle Diploma (Diplôme avec scellement cryptographique)
+model Diploma {
+  id                String        @id @default(cuid())
+  tenantId          String
+
+  // Informations étudiant
+  studentMatricule  String        // MATRICULE - Matricule unique
+  studentName       String        // NOM - Nom complet
+  studentFirstName  String?
+  studentLastName   String?
+  gender            String?       // GENRE - M/F
+  dateOfBirth       DateTime?     // DATE_NAIS - Date de naissance
+  placeOfBirth      String?       // LIEU_NAIS - Lieu de naissance
+  nationality       String?       @default("Camerounaise")
+
+  // Notes et résultats (champs Excel)
+  // Cycle Licence (3 ans)
+  noteL1            Float?        // L1 - Note Licence année 1
+  noteL2            Float?        // L2 - Note Licence année 2
+  noteL3            Float?        // L3 - Note Licence année 3
+  // Cycle Master (2 ans)
+  noteM1            Float?        // M1 - Note Master année 1
+  noteM2            Float?        // M2 - Note Master année 2
+  // Cycle Doctorat (3 ans)
+  noteD1            Float?        // D1 - Note Doctorat année 1
+  noteD2            Float?        // D2 - Note Doctorat année 2
+  noteD3            Float?        // D3 - Note Doctorat année 3
+  // Résultats
+  average           Float?        // MOYENNE - Moyenne générale
+  entryMention      String?       // MENTION_A_NTREE - Mention à l'entrée
+  entryYear         Int?          // ENTREE - Année d'entrée
+
+  // Informations du diplôme
+  degreeType        String        // DIPLOME - Licence, Master, Doctorat
+  degreeTypeOther   String?       // DIPLOME_A - Autre diplôme
+  fieldOfStudy      String        // FILIERE - Domaine/Filière
+  specialization    String?       // SPECIALITE - Spécialisation
+  option            String?       // OPTION - Option choisie
+  establishment     String?       // ETABLISSEMENT - Établissement
+  establishmentOther String?     // ETABLISSEMENT_A - Autre établissement
+  graduationDate    DateTime?     // DATE_JURY - Date du jury
+  session           String?       // SESSION - Session d'examen
+  mention           String?       // MENTION - Très Bien, Bien, Assez Bien, Passable
+  gpa               Float?
+  credits           Int?
+  observations      String?       // OBSERVATIONS - Notes/Observations
+
+  // Contexte académique (import)
+  academicYearId    String?       // Année scolaire
+  classLevelId      String?       // Classe/Niveau
+
+  // Scellement cryptographique
+  sealHash          String?       @unique
+  sealAlgorithm     String?       @default("SHA-256")
+  sealedAt          DateTime?
+  sealedBy          String?
+  qrCodeData        String?
+  verificationUrl   String?
+  verificationCode  String?       @unique
+
+  // Statut et signatures
+  status            DiplomaStatus @default(DRAFT)
+  requiredSignatures Int          @default(2)  // Nombre de signatures requises
+  signatureCount    Int           @default(0)  // Nombre de signatures obtenues
+  allSigned         Boolean       @default(false) // Toutes les signatures obtenues
+
+  // Données additionnelles
+  additionalData    Json?
+  notes             String?
+
+  // PDF généré
+  pdfPath           String?
+  pdfGeneratedAt    DateTime?
+
+  // Audit
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  // Relations
+  tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sealer            User?         @relation("DiplomaSealer", fields: [sealedBy], references: [id], onDelete: SetNull)
+  auditLogs         AuditLog[]
+  signatures        DiplomaSignature[]
+  academicYear      AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  classLevel        ClassLevel?   @relation(fields: [classLevelId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, studentMatricule]) // Empêche les doublons: un matricule unique par tenant
+  @@index([studentMatricule])
+  @@index([tenantId])
+  @@index([sealHash])
+  @@index([status])
+  @@index([graduationDate])
+  @@index([allSigned])
+  @@index([academicYearId])
+  @@index([classLevelId])
+}
+
+// Modèle DiplomaSignature (Signatures de diplômes)
+model DiplomaSignature {
+  id            String    @id @default(cuid())
+  diplomaId     String
+  signatoryId   String
+  signedAt      DateTime  @default(now())
+  signatureData String?   // Base64 de la signature appliquée
+  stampData     String?   // Base64 du sceau appliqué
+  ipAddress     String?
+  userAgent     String?
+  notes         String?
+  isValid       Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+
+  // Relations
+  diploma       Diploma   @relation(fields: [diplomaId], references: [id], onDelete: Cascade)
+  signatory     Signatory @relation(fields: [signatoryId], references: [id], onDelete: Cascade)
+
+  @@unique([diplomaId, signatoryId]) // Un signataire ne peut signer qu'une fois
+  @@index([diplomaId])
+  @@index([signatoryId])
+  @@index([signedAt])
+}
+
+// Modèle AuditLog (Journal d'audit immuable)
+model AuditLog {
+  id          String    @id @default(cuid())
+  tenantId    String
+  userId      String?
+  diplomaId   String?
+  action      String    // LOGIN, LOGOUT, CREATE, UPDATE, DELETE, SEAL, VERIFY, etc.
+  entityType  String    // TENANT, USER, DIPLOMA, etc.
+  entityId    String?
+  details     Json?
+  oldValue    Json?
+  newValue    Json?
+  ipAddress   String?
+  userAgent   String?
+  success     Boolean   @default(true)
+  errorMessage String?
+  createdAt   DateTime  @default(now())
+
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  diploma     Diploma?  @relation(fields: [diplomaId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([diplomaId])
+  @@index([createdAt])
+  @@index([action])
+  @@index([entityType])
+}
+
+// Modèle ERPConnection (Connexion aux systèmes ERP)
+model ERPConnection {
+  id               String    @id @default(cuid())
+  tenantId         String
+  name             String
+  description      String?
+  dbType           String    // postgresql, mysql, oracle, sqlserver, sqlite
+  connectionString String    // Chiffré
+  host             String?
+  port             Int?
+  database         String?
+  username         String?
+  password         String?   // Chiffré
+  ssl              Boolean   @default(false)
+  isActive         Boolean   @default(true)
+  lastSyncAt       DateTime?
+  syncStatus       String?   // SUCCESS, FAILED, PENDING
+  syncError        String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+// Modèle SystemConfig (Configuration système globale)
+model SystemConfig {
+  id                String   @id @default(cuid())
+  key               String   @unique
+  value             Json
+  description       String?
+  updatedAt         DateTime @updatedAt
+  updatedBy         String?
+}
+
+// Modèle Session (Sessions utilisateur)
+model Session {
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
+  expiresAt    DateTime
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+  lastAccessAt DateTime @default(now())
+
+  @@index([token])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// Modèle AcademicYear (Années scolaires)
+model AcademicYear {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String   // Ex: "2023-2024"
+  startDate   DateTime
+  endDate     DateTime
+  isActive    Boolean  @default(true)
+  isCurrent   Boolean  @default(false) // Année scolaire en cours
+  isArchived  Boolean  @default(false) // Année archivée
+  archivedAt  DateTime? // Date d'archivage
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  diplomas    Diploma[]
+  archive     ArchivedYear?
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@index([isActive])
+  @@index([isCurrent])
+  @@index([isArchived])
+}
+
+// Modèle ArchivedYear (Archives des années scolaires)
+model ArchivedYear {
+  id              String   @id @default(cuid())
+  academicYearId  String   @unique
+  tenantId        String
+  
+  // Métadonnées de l'archive
+  yearName        String   // Ex: "2023-2024"
+  diplomaCount    Int      @default(0)
+  signedCount     Int      @default(0)
+  publishedCount  Int      @default(0)
+  
+  // Fichier archive
+  archiveData     Json?    // Données JSON complètes de l'archive
+  archiveSizeKb   Int?     // Taille du fichier en KB
+  checksum        String?  // SHA-256 du contenu pour intégrité
+  
+  // Audit
+  archivedBy      String?  // ID de l'utilisateur qui a archivé
+  archivedAt      DateTime @default(now())
+  
+  // Relations
+  academicYear    AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([archivedAt])
+}
+
+// Modèle ClassLevel (Classes et Niveaux)
+model ClassLevel {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String   // Ex: "Master 1", "Licence 3", "Doctorat 2"
+  code        String?  // Ex: "M1", "L3", "D2"
+  level       Int      // Niveau: 1, 2, 3, etc.
+  cycle       String?  // Cycle: "Licence", "Master", "Doctorat"
+  isActive    Boolean  @default(true)
+  order       Int      @default(0) // Ordre d'affichage
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  diplomas    Diploma[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@index([isActive])
+  @@index([level])
+}
